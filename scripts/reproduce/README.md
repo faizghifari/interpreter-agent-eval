@@ -6,7 +6,15 @@ no system translations, judge verdicts or scores. Every number is produced again
 
 ## Data
 
-Download the release and pass its directory as `--data`:
+Download the release from Hugging Face, [`haznitrama/conversation-mt-eval-checklist`](https://huggingface.co/datasets/haznitrama/conversation-mt-eval-checklist), and pass its
+directory as `--data`:
+
+```bash
+uv run python -c "from huggingface_hub import snapshot_download; \
+  snapshot_download('haznitrama/conversation-mt-eval-checklist', repo_type='dataset', local_dir='data/release')"
+```
+
+The release layout:
 
 ```
 <data>/single_turn/<src>_<tgt>.jsonl   6,000 scenarios, 12 directions x 500 (Arabic, Bengali, Indonesian, Korean)
