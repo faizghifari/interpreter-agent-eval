@@ -1,0 +1,94 @@
+# Reproducing the paper's experiments
+
+These scripts rerun the experiments of *Evaluating Communicative Success in Machine-Translated Conversation*
+from the released data: the scenarios and dialogues with their checklists. The release contains inputs only:
+no system translations, judge verdicts or scores. Every number is produced again by the scripts below.
+
+## Data
+
+Download the release and pass its directory as `--data`:
+
+```
+<data>/single_turn/<src>_<tgt>.jsonl   6,000 scenarios, 12 directions x 500 (Arabic, Bengali, Indonesian, Korean)
+<data>/multi_turn/conversations.jsonl  600 real six-turn OpenSubtitles dialogues, 50 per direction
+<data>/subsets/prompt_ablation_difficult.json   the 1,116 difficult scenarios of the prompt ablation
+```
+
+Single-turn records keep the field names the pipeline reads (`scripts/run_pipeline.py prepare --data` accepts the
+files unchanged). Each scenario holds the source line, the reference line, the conversation context, both users'
+context, and the checklist: mandatory cultural constraints plus layers L1 (semantic core), L2 (pragmatic
+function) and L3 (cultural-social constraints). `verification_prompt` is the numbered checklist the judges see.
+Multi-turn records hold six turns with their reference lines, a checklist per turn, and a conversation-level
+checklist, each with its layer labels.
+
+## Setup
+
+```bash
+uv sync
+cp .env.example .env   # GEMINI_API_KEY (more keys: GEMINI_API_KEY_3, ...), OPENAI_API_KEY, OPENROUTER_API_KEY,
+                       # LM_STUDIO_BASE_URL and LM_STUDIO_{ID,KR,AR,BN}_MODEL for the simulated recipients
+```
+
+| Component | Needed for | Requirement |
+|---|---|---|
+| Gemini, OpenAI, OpenRouter APIs | API interpreters, Gemini judge, LLM-based MT metrics | keys in `.env`; Gemini and OpenAI calls use the batch APIs |
+| Local GPU | NLLB-200 3.3B, SeamlessM4T v2, Tiny Aya | one GPU, models load one at a time |
+| Local GPU, 24 GB | Clef 27B judge (4-bit) | `bitsandbytes`, a recent `transformers`; the model downloads from `Cloudflare/clef` |
+| LM Studio | simulated recipients (single turn) | one model per target language: Indonesian `qwen-sea-lion-v4-8b-vl`, Korean `exaone-3.5-7.8b-instruct`, Arabic `c4ai-command-r7b-arabic-02-2025`, Bengali `tigerllm-9b-it` |
+| `unbabel-comet` | CometKiwi, MQM-APE QE step | a separate environment (`uv pip install unbabel-comet`); accept the CometKiwi license on Hugging Face |
+
+## Paper results and commands
+
+`DATA` is the release directory; `runs/` is any output directory. Each command is resumable.
+
+| Paper result | Command |
+|---|---|
+| Single-turn pass rates, layers, target and source language effects, LID gating (Results; appendices on scoring and on language and LID diagnostics) | `run_single_turn.py --data DATA --run-dir runs/single_turn` (translate, respond, verify, Gemini judge, Clef judge, score) |
+| Same tables from existing judged records | `score_single_turn.py --data DATA --judged runs/single_turn/judge_clef --out runs/single_turn/scores_clef` |
+| Multi-turn turn and conversation level, gaps to single turn, history effect (Interactive Multi-Turn Evaluation; multi-turn appendix) | `run_multiturn.py run`, then `judge-gemini --submit` / `--collect`, `judge-clef`, and `score --judge clef --single-turn-scores runs/single_turn/scores_clef/scenario_scores.csv` |
+| MT-metric correlations and blind spots (Relationship to MT Metrics; metric-correlation appendix) | `run_mt_metrics.py cometkiwi`, `gemba`, `ape`, `qe`, `finalize`, `rate`, then `analyze --single-turn-scores runs/single_turn/scores_clef/scenario_scores.csv` |
+| Prompt ablation, six briefs (Context and Structured Prompting; prompt-ablation appendix) | `run_prompt_ablation.py run --data DATA --run-dir runs/ablation`, then `score --baseline runs/single_turn/judge_clef --out runs/ablation/scores` |
+
+All scripts take `--help`. `run_single_turn.py --dry-run` prints every command without running it.
+
+### Settings fixed by the scripts
+
+- **Interpreters** (`common.SYSTEMS`): Gemini 3.1 Pro (thinking low), Gemini 3.1 Flash Lite, GPT-5.4 mini, Qwen3.5
+  Flash, DeepSeek V4 Pro and Flash at minimal thinking or the closest setting each provider supports; Google
+  Translate (web endpoint); NLLB-200 3.3B, SeamlessM4T v2 and Tiny Aya on a local GPU. The main brief is
+  `cultural_context`.
+- **Judges**: Clef 27B zero-shot, a criterion counts as met when P(true) >= 0.5 (the paper's main judge), and
+  Gemini 3.1 Pro with thinking low.
+- **Single-turn score**: the share of L1-L3 items met, after removing near-duplicate items within a scenario
+  (LaBSE cosine >= 0.80). The judge also answers the mandatory-constraint items; they are not scored.
+  The LID-gated score sets an output to 0 when its language check failed.
+- **Multi-turn score**: the share of L1-L3 items met per turn (and per conversation); a turn the system did not
+  translate scores 0.
+- **Prompt ablation score**: the share of all checklist items met, mandatory-constraint items included, without
+  the dedup step (this is the ablation's own definition in the paper).
+- **Bootstraps**: seeds and resample counts are the paper's (single turn 10,000 within direction; multi-turn
+  2,000 over conversations within pair; ablation 10,000 and 2,000; MT metrics 1,000 pooled and 400 per system).
+
+## How the scripts were checked
+
+Each scorer was run on the paper's stored translations and verdicts and compared with the paper's numbers.
+
+| Script | Check | Result |
+|---|---|---|
+| `score_single_turn.py` | all single-turn tables, both judges | Clef: every number identical. Gemini: identical except one never-judged Qwen3.5 Flash record, now counted as a language-check flag (flag rate 2.483% -> 2.500%; no pass rate changes) |
+| `run_clef_judge.py` | Clef input text vs the paper's run (8,196 records) | prompt state identical for all; 74 records differ in criterion wording because the paper's run used the Gemini judge's echoed copies, while the script reads the scenario's checklist |
+| `run_multiturn.py` | 21,000 judge prompts; all multi-turn numbers, both judges | prompts identical; every number identical |
+| `run_prompt_ablation.py` | six-brief table, four-brief comparison, dedicated-MT row | identical |
+| `run_mt_metrics.py` | prompts, GEMBA and MQM-APE scoring, CometKiwi on a sample, the correlation tables | identical; with rows sorted (the paper's run used an arbitrary row order) bootstrap CI endpoints move by at most 0.006 |
+
+LLM outputs are not deterministic, the preview models will be retired, and Google Translate output changes over
+time, so a full rerun gives close but not identical numbers.
+
+## Not covered by these scripts
+
+- Function-level results and the checklist-function construction.
+- Dynamic multi-turn mode (live simulated users).
+- Judge validation: cross-judge agreement, adversarial tests, self-preference check.
+- Human calibration: the annotations are not released.
+- Dataset construction from the raw OpenSubtitles corpus: `scripts/opensubs_pipeline.py` and
+  `scripts/augment_opensubs_maps.py` hold the selection and checklist-generation code.
