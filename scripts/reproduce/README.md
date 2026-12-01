@@ -12,6 +12,9 @@ Download the release and pass its directory as `--data`:
 <data>/single_turn/<src>_<tgt>.jsonl   6,000 scenarios, 12 directions x 500 (Arabic, Bengali, Indonesian, Korean)
 <data>/multi_turn/conversations.jsonl  600 real six-turn OpenSubtitles dialogues, 50 per direction
 <data>/subsets/prompt_ablation_difficult.json   the 1,116 difficult scenarios of the prompt ablation
+<data>/subsets/judge_agreement_sample.json      (system, scenario) pairs of the cross-judge sample
+<data>/subsets/adversarial_samples.json         the adversarial-test samples (Test 4 with its targeted item)
+<data>/generator_inputs/selfpref_scenarios.jsonl  the checklist generator's input for the generator test
 ```
 
 Single-turn records keep the field names the pipeline reads (`scripts/run_pipeline.py prepare --data` accepts the
@@ -57,8 +60,28 @@ uv pip install --python .venv-clef torch bitsandbytes "transformers>=5.19" accel
 | Multi-turn turn and conversation level, gaps to single turn, history effect (Interactive Multi-Turn Evaluation; multi-turn appendix) | `run_multiturn.py run`; `judge-gemini --submit`, then `--collect`; `clef-input`, then `.venv-clef/bin/python run_clef_judge.py --states runs/multiturn/judge_clef/clef_input.jsonl --out runs/multiturn/judge_clef/clef_p.jsonl`, then `clef-collect`; finally `score --judge clef --single-turn-scores runs/single_turn/scores_clef/scenario_scores.csv` |
 | MT-metric correlations and blind spots (Relationship to MT Metrics; metric-correlation appendix) | `run_mt_metrics.py cometkiwi`, `gemba`, `ape`, `qe`, `finalize`, `rate`, then `analyze --single-turn-scores runs/single_turn/scores_clef/scenario_scores.csv` |
 | Prompt ablation, six briefs (Context and Structured Prompting; prompt-ablation appendix) | `run_prompt_ablation.py run --data DATA --run-dir runs/ablation`, then `score --baseline runs/single_turn/judge_clef --out runs/ablation/scores` |
+| Clef vs LLM judges: AUROC, kappa, per-layer pass rates, family preference (Checklist and Judge Validation; judge appendix) | `run_judge_agreement.py run --judge gpt-5.4 --submit` / `--collect`, `run --judge deepseek-v4-pro`, then `score` (all with `--data DATA --single-turn-run runs/single_turn --out runs/judge_agreement`) |
+| Checklist-generator (self-preference) test | `run_selfpref.py generate --submit` / `--collect`, `clef-input`, then `run_clef_judge.py --states ...` in the Clef environment, optionally `judge-gemini --condition gemini` and `--condition gpt`, then `score` |
+| Adversarial judge tests 1, 2, 4 and the sensitivity figure | `adversarial/` (below) |
 
 All scripts take `--help`. `run_single_turn.py --dry-run` prints every command without running it.
+
+### Adversarial judge tests
+
+Set `ADVERSARIAL_OUT=runs/adversarial` and `REPRO_DATA=DATA`, then from `scripts/reproduce/adversarial/`:
+
+1. `prepare.py --single-turn-run runs/single_turn`: the paper's samples, with the main run's Gemini-judged records
+2. `gen_perturbations.py` (Test 2: two paraphrases and one polarity inversion per checklist item) and
+   `gen_violations.py` (Test 4: a minimal edit of the translation that violates the targeted item), both with
+   Gemini 3.5 Flash. Each writes a spot-check CSV; review it before judging, as the paper did.
+3. `run_judge.py --test t1|t2|t4 --condition ... --rep 1|2 --judge gemini|gpt-5.4|deepseek-v4-pro` (conditions in
+   its `--help`), and for Clef: `clef.py input`, `run_clef_judge.py --states $ADVERSARIAL_OUT/clef_input.jsonl
+   --out $ADVERSARIAL_OUT/clef_p.jsonl` in the Clef environment, `clef.py collect`
+4. `analyze_test1.py`, `analyze_test2.py`, `analyze_test4.py --judge <judge>` for each judge
+
+Checklist items get their layer from their position in the scenario's checklist. The paper's run assigned layers
+by matching item text against the function taxonomy; this changes only the per-layer breakdown rows of Tests 1
+and 2 (by up to about 1.5 points), not the test summaries or Test 4.
 
 ### Settings fixed by the scripts
 
@@ -89,6 +112,12 @@ Each scorer was run on the paper's stored translations and verdicts and compared
 | `run_multiturn.py` | 21,000 judge prompts; all multi-turn numbers, both judges | prompts identical; every number identical |
 | `run_prompt_ablation.py` | six-brief table, four-brief comparison, dedicated-MT row | identical |
 | `run_mt_metrics.py` | prompts, GEMBA and MQM-APE scoring, CometKiwi on a sample, the correlation tables | identical; with rows sorted (the paper's run used an arbitrary row order) bootstrap CI endpoints move by at most 0.006 |
+| `run_judge_agreement.py` | cross-judge agreement, per-layer pass rates, family preference | identical |
+| `run_selfpref.py` | the generator test under Clef; generator prompt rendering | identical |
+| `adversarial/` | tests 1, 2, 4 for all four judges; Clef inputs (788 units) | identical with the paper's layer assignment (see above); Clef inputs identical except where the paper's run used language checks that were later corrected |
+
+The validation numbers are those on released scenarios only. The paper's original validation samples also held
+scenarios that were later removed by the content-safety filter, and its numbers were recomputed without them.
 
 The Clef 27B code path was smoke-tested with Clef-Flash (same model interface) on a 16 GB GPU; the 27B model
 itself was not run on this machine.
@@ -106,7 +135,7 @@ is about $930 for that judge alone. Clef 27B runs locally. Translation and MT-me
 
 - Function-level results and the checklist-function construction.
 - Dynamic multi-turn mode (live simulated users).
-- Judge validation: cross-judge agreement, adversarial tests, self-preference check.
 - Human calibration: the annotations are not released.
 - Dataset construction from the raw OpenSubtitles corpus: `scripts/opensubs_pipeline.py` and
-  `scripts/augment_opensubs_maps.py` hold the selection and checklist-generation code.
+  `scripts/augment_opensubs_maps.py` hold the selection and checklist-generation code; the raw subtitle windows
+  are released only for the generator-test scenarios.
