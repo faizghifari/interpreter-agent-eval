@@ -4,7 +4,7 @@
 # Bengali (ben) target is skipped — no Bengali user model available.
 #
 # Run from WSL:
-#   bash /mnt/d/dev/mt-eval/interpreter-agent-eval/scripts/run_eval_opensubs.sh
+#   bash ./scripts/run_eval_opensubs.sh
 #
 # Optional env overrides:
 #   NUM_SAMPLES   max records per (pair × target_lang) to evaluate (default: 100)
@@ -12,8 +12,8 @@
 
 set -euo pipefail
 
-ROOT="/mnt/d/dev/mt-eval/interpreter-agent-eval"
-PYTHON="${UV:-/home/haznitrama/.local/bin/uv} run python"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHON="${UV:-uv} run python"
 EVAL_SCRIPT="$ROOT/scripts/run_eval.py"
 AUG_BASE="$ROOT/outputs/opensubtitles_augmented"
 EVAL_OUT_BASE="$ROOT/outputs/opensubs_eval"
