@@ -268,10 +268,14 @@ def tables(scores: pd.DataFrame, systems, out: Path, n_boot: int) -> dict:
                           "n_scenarios_paired": n_ids, "bootstrap_replicates": n_boot, "seed": BOOTSTRAP_SEED})
     pd.DataFrame(pairs).to_csv(out / "paired_differences.csv", index=False)
 
-    t_omni, t_eff = language_analysis(scores, systems, "target")
-    s_omni, s_eff = language_analysis(scores, systems, "source")
-    pd.concat([t_eff, s_eff], ignore_index=True).to_csv(out / "language_effects.csv", index=False)
-    write_json(out / "language_omnibus.json", {"target": t_omni, "source": s_omni})
+    if len(systems) >= 3:  # the Friedman test treats systems as blocks
+        t_omni, t_eff = language_analysis(scores, systems, "target")
+        s_omni, s_eff = language_analysis(scores, systems, "source")
+        pd.concat([t_eff, s_eff], ignore_index=True).to_csv(out / "language_effects.csv", index=False)
+        write_json(out / "language_omnibus.json", {"target": t_omni, "source": s_omni})
+    else:
+        t_omni = s_omni = None
+        print("note: language effects need at least 3 systems; skipped", flush=True)
 
     rep = scores[scores.model == systems[0]]
     monotonic = 0
@@ -324,8 +328,10 @@ def main():
     summary = tables(pd.DataFrame(rows), systems, out, a.bootstrap)
     print(pd.read_csv(out / "headline.csv")[["model", "canonical_mean", "bootstrap_lo", "bootstrap_hi",
                                               "lid_gated_mean"]].to_string(index=False))
-    print(f"target-language Kendall W {summary['target_language']['kendall_w']:.3f}; "
-          f"source-language Kendall W {summary['source_language']['kendall_w']:.3f}; wrote {out}")
+    if summary["target_language"]:
+        print(f"target-language Kendall W {summary['target_language']['kendall_w']:.3f}; "
+              f"source-language Kendall W {summary['source_language']['kendall_w']:.3f}")
+    print(f"wrote {out}")
 
 
 if __name__ == "__main__":

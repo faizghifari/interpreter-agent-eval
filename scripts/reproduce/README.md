@@ -18,8 +18,9 @@ Single-turn records keep the field names the pipeline reads (`scripts/run_pipeli
 files unchanged). Each scenario holds the source line, the reference line, the conversation context, both users'
 context, and the checklist: mandatory cultural constraints plus layers L1 (semantic core), L2 (pragmatic
 function) and L3 (cultural-social constraints). `verification_prompt` is the numbered checklist the judges see.
-Multi-turn records hold six turns with their reference lines, a checklist per turn, and a conversation-level
-checklist, each with its layer labels.
+`reasons` (the difficulty features that fired) and `source_row` (worthiness, quality and alignment-risk scores)
+record how each segment was selected. Multi-turn records hold six turns with their reference lines, a checklist
+per turn, and a conversation-level checklist, each with its layer labels.
 
 ## Setup
 
@@ -33,9 +34,17 @@ cp .env.example .env   # GEMINI_API_KEY (more keys: GEMINI_API_KEY_3, ...), OPEN
 |---|---|---|
 | Gemini, OpenAI, OpenRouter APIs | API interpreters, Gemini judge, LLM-based MT metrics | keys in `.env`; Gemini and OpenAI calls use the batch APIs |
 | Local GPU | NLLB-200 3.3B, SeamlessM4T v2, Tiny Aya | one GPU, models load one at a time |
-| Local GPU, 24 GB | Clef 27B judge (4-bit) | `bitsandbytes`, a recent `transformers`; the model downloads from `Cloudflare/clef` |
+| Local GPU, 24 GB | Clef 27B judge (4-bit) | a separate environment (below); the model downloads from `Cloudflare/clef` |
 | LM Studio | simulated recipients (single turn) | one model per target language: Indonesian `qwen-sea-lion-v4-8b-vl`, Korean `exaone-3.5-7.8b-instruct`, Arabic `c4ai-command-r7b-arabic-02-2025`, Bengali `tigerllm-9b-it` |
 | `unbabel-comet` | CometKiwi, MQM-APE QE step | a separate environment (`uv pip install unbabel-comet`); accept the CometKiwi license on Hugging Face |
+
+Clef 27B needs `transformers` >= 5.19 (Qwen3.5) and `bitsandbytes`, newer than the project pins, so it runs in its
+own environment. `run_clef_judge.py` imports nothing from the project:
+
+```bash
+uv venv .venv-clef --python 3.11
+uv pip install --python .venv-clef torch bitsandbytes "transformers>=5.19" accelerate safetensors huggingface_hub
+```
 
 ## Paper results and commands
 
@@ -43,9 +52,9 @@ cp .env.example .env   # GEMINI_API_KEY (more keys: GEMINI_API_KEY_3, ...), OPEN
 
 | Paper result | Command |
 |---|---|
-| Single-turn pass rates, layers, target and source language effects, LID gating (Results; appendices on scoring and on language and LID diagnostics) | `run_single_turn.py --data DATA --run-dir runs/single_turn` (translate, respond, verify, Gemini judge, Clef judge, score) |
+| Single-turn pass rates, layers, target and source language effects, LID gating (Results; appendices on scoring and on language and LID diagnostics) | `run_single_turn.py --data DATA --run-dir runs/single_turn --clef-python .venv-clef/bin/python` (translate, respond, verify, Gemini judge, Clef judge, score) |
 | Same tables from existing judged records | `score_single_turn.py --data DATA --judged runs/single_turn/judge_clef --out runs/single_turn/scores_clef` |
-| Multi-turn turn and conversation level, gaps to single turn, history effect (Interactive Multi-Turn Evaluation; multi-turn appendix) | `run_multiturn.py run`, then `judge-gemini --submit` / `--collect`, `judge-clef`, and `score --judge clef --single-turn-scores runs/single_turn/scores_clef/scenario_scores.csv` |
+| Multi-turn turn and conversation level, gaps to single turn, history effect (Interactive Multi-Turn Evaluation; multi-turn appendix) | `run_multiturn.py run`; `judge-gemini --submit`, then `--collect`; `clef-input`, then `.venv-clef/bin/python run_clef_judge.py --states runs/multiturn/judge_clef/clef_input.jsonl --out runs/multiturn/judge_clef/clef_p.jsonl`, then `clef-collect`; finally `score --judge clef --single-turn-scores runs/single_turn/scores_clef/scenario_scores.csv` |
 | MT-metric correlations and blind spots (Relationship to MT Metrics; metric-correlation appendix) | `run_mt_metrics.py cometkiwi`, `gemba`, `ape`, `qe`, `finalize`, `rate`, then `analyze --single-turn-scores runs/single_turn/scores_clef/scenario_scores.csv` |
 | Prompt ablation, six briefs (Context and Structured Prompting; prompt-ablation appendix) | `run_prompt_ablation.py run --data DATA --run-dir runs/ablation`, then `score --baseline runs/single_turn/judge_clef --out runs/ablation/scores` |
 
@@ -76,13 +85,22 @@ Each scorer was run on the paper's stored translations and verdicts and compared
 | Script | Check | Result |
 |---|---|---|
 | `score_single_turn.py` | all single-turn tables, both judges | Clef: every number identical. Gemini: identical except one never-judged Qwen3.5 Flash record, now counted as a language-check flag (flag rate 2.483% -> 2.500%; no pass rate changes) |
-| `run_clef_judge.py` | Clef input text vs the paper's run (8,196 records) | prompt state identical for all; 74 records differ in criterion wording because the paper's run used the Gemini judge's echoed copies, while the script reads the scenario's checklist |
+| `run_clef_judge.py` | Clef input text vs the paper's run (8,196 records); the capped retry inputs (27 single-turn, 5 scripted multi-turn) | prompt state identical for all, capped states identical; 74 records differ in criterion wording because the paper's run used the Gemini judge's echoed copies, while the script reads the scenario's checklist |
 | `run_multiturn.py` | 21,000 judge prompts; all multi-turn numbers, both judges | prompts identical; every number identical |
 | `run_prompt_ablation.py` | six-brief table, four-brief comparison, dedicated-MT row | identical |
 | `run_mt_metrics.py` | prompts, GEMBA and MQM-APE scoring, CometKiwi on a sample, the correlation tables | identical; with rows sorted (the paper's run used an arbitrary row order) bootstrap CI endpoints move by at most 0.006 |
 
+The Clef 27B code path was smoke-tested with Clef-Flash (same model interface) on a 16 GB GPU; the 27B model
+itself was not run on this machine.
+
 LLM outputs are not deterministic, the preview models will be retired, and Google Translate output changes over
 time, so a full rerun gives close but not identical numbers.
+
+## Cost
+
+Judging is the largest API cost. The paper's neutral-brief runs (6,412 single-turn outputs) cost $99.8 for the
+Gemini 3.1 Pro judge at batch rates, about $0.016 per judged output, so the full single-turn grid (60,000 outputs)
+is about $930 for that judge alone. Clef 27B runs locally. Translation and MT-metric costs are not estimated here.
 
 ## Not covered by these scripts
 

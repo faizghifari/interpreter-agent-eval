@@ -11,12 +11,18 @@ Output <out>/<system>.jsonl, one judged record per line, readable by score_singl
 Clef sees the LLM judge's own prompt (prompts/templates.py JUDGE_EVALUATION_PROMPT, filled exactly as the Gemini
 judge receives it) with only the answer format changed: the checklist block and the reasoning/JSON instructions are
 removed, and every checklist item becomes one yes/no ("noul") question in a single call per record.
-If a record does not fit in GPU memory (or comes back with no scores), it is retried once with the simulated
-recipient's response capped at 2,000 characters, as in the paper's run (27 of 60,000 records needed this).
+If a record does not fit in GPU memory (or comes back with no scores), it is retried once with the paper's caps
+(27 of 60,000 records needed this): the simulated recipient's response is cut to 300 characters when it is leaked
+model reasoning ("Thinking Process") and to 2,000 characters when longer, and the translation is cut to 300
+characters only when it is leaked reasoning; each cut ends with a truncation marker.
 
 Hardware: Clef 27B needs about 17 GB of GPU memory at 4-bit (bitsandbytes nf4); a 24 GB card is enough. The
 paper's run split the model over 4 x 11 GB cards; scores can differ from it by small floating-point amounts.
 `--build-only` writes the Clef inputs (no GPU, no model download) for inspection.
+Environment: this script imports only the standard library until the model loads, so it runs in a small separate
+environment with torch, bitsandbytes and transformers >= 5.19 (Qwen3.5 support); see scripts/reproduce/README.md.
+`--states FILE` judges prepared inputs ({key, state, crits[, state_capped]} per line, as written by
+run_multiturn.py clef-input) and writes {key, p, capped} per line to --out.
 
 Ported from research/laya_judge/judge_parity.py (prompt) and the zero-shot Clef 27B runner used for the paper.
 Usage: uv run python scripts/reproduce/run_clef_judge.py --input DIR --out DIR [--systems a,b] [--shard 0/2]
@@ -35,7 +41,17 @@ from typing import Any, Dict, List, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import CLEF_MODEL, CLEF_THRESHOLD, MODEL_ORDER, REPO, language_checks, parse_verification_prompt, read_jsonl  # noqa: E402
 
-RESPONSE_CAP = 2000
+LEAK_TOKEN, LEAK_KEEP, LEAK_SUFFIX = "Thinking Process", 300, " [... model reasoning truncated ...]"
+LONG_MAX, LONG_SUFFIX = 2000, " [... truncated ...]"
+
+
+def cap_text(text):
+    """The paper's cap rules (research/laya_judge/build_capped_rerun.py): (text, rule or None)."""
+    if LEAK_TOKEN in text:
+        return text[:LEAK_KEEP] + LEAK_SUFFIX, "LEAK"
+    if len(text) > LONG_MAX:
+        return text[:LONG_MAX] + LONG_SUFFIX, "LONG"
+    return text, None
 
 # The judge template, loaded from the file so this script needs no provider SDKs.
 _spec = importlib.util.spec_from_file_location(
@@ -69,14 +85,17 @@ def lang_verification_info(trans_check: Optional[dict], resp_check: Optional[dic
     return "\n".join(parts)
 
 
-def clef_state(rec: Dict[str, Any], response_cap: Optional[int] = None) -> str:
+def clef_state(rec: Dict[str, Any], capped: bool = False) -> str:
     tr, rs, _ = language_checks(rec)
-    response = rec.get("user_b_response") or "No response recorded"
-    if response_cap is not None:
-        response = response[:response_cap]
+    response, translation = rec.get("user_b_response"), rec.get("translated_text")
+    if capped:
+        if response:
+            response = cap_text(response)[0]
+        if translation and LEAK_TOKEN in translation:  # the judged translation is cut only when it is a leak
+            translation = translation[:LEAK_KEEP] + LEAK_SUFFIX
     return TEMPLATE.format(
         conversation_context=rec.get("conversation_context"), source_text=rec.get("source_text"),
-        translated_text=rec.get("translated_text"), target_response=response,
+        translated_text=translation, target_response=response or "No response recorded",
         language_verification_info=lang_verification_info(tr, rs))
 
 
@@ -111,15 +130,20 @@ class Clef:
             logits = self.model(batch)[0]
         return [float(x.float().softmax(-1)[0]) for x in logits]  # option 0 of a noul question = "true"
 
-    def judge(self, rec: Dict[str, Any], crits: List[str]) -> tuple[List[float], bool]:
+    def judge_states(self, state: str, state_capped: Optional[str], crits: List[str]) -> tuple[List[float], bool]:
+        """P(true) per item; retried once with the capped state when the input does not fit or scores NaN."""
         try:
-            p = self.p_true(clef_state(rec), crits)
-            if not all(math.isnan(x) for x in p):
+            p = self.p_true(state, crits)
+            if not all(math.isnan(x) for x in p) or state_capped is None:
                 return p, False
         except self.torch.cuda.OutOfMemoryError:
-            pass
+            if state_capped is None:
+                raise
         self.torch.cuda.empty_cache()
-        return self.p_true(clef_state(rec, RESPONSE_CAP), crits), True
+        return self.p_true(state_capped, crits), True
+
+    def judge(self, rec: Dict[str, Any], crits: List[str]) -> tuple[List[float], bool]:
+        return self.judge_states(clef_state(rec), clef_state(rec, capped=True), crits)
 
 
 def judged_record(rec: Dict[str, Any], system: str, crits: List[str], p: List[float], threshold: float,
@@ -136,7 +160,8 @@ def judged_record(rec: Dict[str, Any], system: str, crits: List[str], p: List[fl
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--input", required=True, help="directory of verified records, <system>.jsonl")
+    ap.add_argument("--input", help="directory of verified records, <system>.jsonl")
+    ap.add_argument("--states", help="prepared Clef inputs (jsonl); with --out as the output file")
     ap.add_argument("--out", required=True)
     ap.add_argument("--systems", default=",".join(MODEL_ORDER))
     ap.add_argument("--model", default=CLEF_MODEL)
@@ -146,6 +171,10 @@ def main():
     ap.add_argument("--build-only", action="store_true", help="write the Clef inputs only (no model)")
     a = ap.parse_args()
     shard_i, shard_n = (int(x) for x in a.shard.split("/"))
+    if a.states:
+        return judge_prepared(a, shard_i, shard_n)
+    if not a.input:
+        raise SystemExit("give --input (verified records) or --states (prepared inputs)")
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     clef = None  # loaded on the first record that needs judging (a finished run never loads the model)
@@ -179,6 +208,26 @@ def main():
                 if n_new % 500 == 0:
                     print(f"{system}: {n_new}", flush=True)
         print(f"{system}: wrote {n_new}, not judged (no translation or checklist) {n_skip} -> {dst}", flush=True)
+
+
+def judge_prepared(a, shard_i, shard_n):
+    out = Path(a.out if shard_n == 1 else f"{a.out}.{shard_i}of{shard_n}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    done = {r["key"] for r in read_jsonl(out)} if out.exists() else set()
+    clef, n = None, 0
+    with open(out, "a", encoding="utf-8") as fh:
+        for k, row in enumerate(read_jsonl(a.states)):
+            if k % shard_n != shard_i or row["key"] in done:
+                continue
+            if clef is None:
+                clef = Clef(a.model, a.max_length)
+            p, capped = clef.judge_states(row["state"], row.get("state_capped"), row["crits"])
+            fh.write(json.dumps({"key": row["key"], "p": [round(x, 5) for x in p], "capped": capped}) + "\n")
+            fh.flush()
+            n += 1
+            if n % 500 == 0:
+                print(f"clef: {n}", flush=True)
+    print(f"clef: wrote {n} -> {out}", flush=True)
 
 
 if __name__ == "__main__":

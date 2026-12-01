@@ -12,7 +12,9 @@ Commands (all resumable)
   judge-gemini  Gemini 3.1 Pro judge (thinking low) through the batch API, turn and conversation level:
                   --submit   send every outstanding judgment (chunks spread over --gemini-keys)
                   --collect  fetch finished jobs into <run>/judge_gemini/judged.jsonl (repeat until none missing)
-  judge-clef    Clef 27B judge (local GPU)                -> <run>/judge_clef/judged.jsonl
+  clef-input    write the Clef 27B inputs                 -> <run>/judge_clef/clef_input.jsonl; then, in the Clef
+                environment: run_clef_judge.py --states <that file> --out <run>/judge_clef/clef_p.jsonl
+  clef-collect  Clef probabilities -> <run>/judge_clef/judged.jsonl
   score         the paper's multi-turn numbers for one judge:
                   uv run python scripts/reproduce/run_multiturn.py score --data DATA --run-dir runs/multiturn \
                       --judge clef --single-turn-scores runs/single_turn/scores_clef/scenario_scores.csv
@@ -23,8 +25,9 @@ Judging (as in the paper)
     conversation checklist. Checklists come from the release, verbatim.
   * Clef sees the same prompt with only the answer format removed (checklist block, reasoning and JSON
     instructions); every checklist item is one yes/no question; met = P(true) >= 0.5. An input that does not fit in
-    GPU memory is retried with leaked model reasoning ("Thinking Process") cut to 300 characters and any other
-    text over 2,000 characters cut to 2,000 (the judged translation is cut only when it is leaked reasoning).
+    GPU memory is retried with the paper's caps: leaked model reasoning ("Thinking Process") cut to 300 characters
+    and any other string of the conversation over 2,000 characters cut to 2,000 (the judged turn's translation is
+    cut only when it is leaked reasoning).
 Scoring (as in the paper)
   * Turn score = share of L1-L3 items met (the mandatory-constraint items are judged but not scored). A turn the
     system never translated scores 0; a translated turn without a judgment is dropped (reported).
@@ -41,7 +44,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import math
 import re
 import subprocess
 import sys
@@ -53,7 +55,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from common import (CLEF_MODEL, CLEF_THRESHOLD, GEMINI_JUDGE_MODEL, GEMINI_JUDGE_THINKING, REPO,  # noqa: E402
+from common import (CLEF_THRESHOLD, GEMINI_JUDGE_MODEL, GEMINI_JUDGE_THINKING, REPO,  # noqa: E402
                     read_jsonl, write_json)
 
 sys.path.insert(0, str(REPO / "src"))
@@ -246,7 +248,8 @@ REASON = re.compile(r"Also provide a brief reasoning for your decision[^\n]*\n")
 FORMAT = re.compile(r'Format your output as a JSON object with a "results" array only[^\n]*\n'
                     r"Each result should have: id \(number\), criteria \(string\), met \(boolean\), and reasoning \(string\)\.\n?")
 NUM = re.compile(r"^\s*\d+[\.\)]\s*")
-LEAK_MARK, LEAK_KEEP, LONG_KEEP = "Thinking Process", 300, 2000
+LEAK_TOKEN, LEAK_KEEP, LEAK_SUFFIX = "Thinking Process", 300, " [... model reasoning truncated ...]"
+LONG_MAX, LONG_SUFFIX = 2000, " [... truncated ...]"
 
 
 def parity(prompt: str, n_items: int):
@@ -262,72 +265,89 @@ def parity(prompt: str, n_items: int):
     return out.rstrip() + "\n", crits
 
 
-def cap_text(text, judged_translation=False):
-    if not isinstance(text, str):
-        return text
-    if LEAK_MARK in text:
-        return text[:LEAK_KEEP] + " [... model reasoning truncated ...]"
-    if not judged_translation and len(text) > LONG_KEEP:
-        return text[:LONG_KEEP] + " [... truncated ...]"
-    return text
+def _walk(obj):
+    if isinstance(obj, str):
+        yield "", obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            for p, x in _walk(v):
+                yield (f"{k}.{p}" if p else k), x
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _walk(v)
 
 
-def capped_prompt(job, data):
-    """Rebuild a judgment's prompt with the paper's length caps (build_capped_rerun.py LEAK/LONG rules)."""
-    from interpreter_agent_eval.pipeline.multiturn import operations as mt_ops
-
-    cid, kind, _, _, _, _, recs = job
-
-    def cap_rec(r, judged):
-        r = dict(r)
-        for k in ("source_text", "listener_response"):
-            r[k] = cap_text(r.get(k))
-        r["translated_text"] = cap_text(r.get("translated_text"), judged_translation=judged)
-        r["history"] = [{k: (cap_text(v) if k in ("source_text", "translated_text") else v) for k, v in h.items()}
-                        for h in r.get("history") or []]
-        return r
-
-    if kind == "rt":
-        return mt_ops.build_turn_judge_prompt(cap_rec(recs[0], True))
-    unit = {"conversation_context": recs[0]["conversation_context"],
-            "conversation_verification_prompt": load_conversations(data)[recs[0]["conversation_id"]][
-                "conversation_verification_prompt"]}
-    return mt_ops.build_conversation_judge_prompt(unit, [cap_rec(r, False) for r in recs])
+def cap_state(state, kind, conv_rows, judged_turn, leak_texts):
+    """The paper's caps for a multi-turn Clef input that does not fit in GPU memory
+    (research/laya_judge/build_capped_rerun.py, set B, scripted part): (1) every leaked-reasoning translation of
+    the system that occurs in the state is cut to 300 characters; (2) every other string of the conversation's
+    records longer than 2,000 characters is cut to 2,000, except the judged turn's own translation."""
+    for text in sorted(leak_texts, key=len, reverse=True):
+        if text in state:
+            state = state.replace(text, text[:LEAK_KEEP] + LEAK_SUFFIX)
+    judged = next((r for r in conv_rows if kind == "rt" and int(r["turn_index"]) == judged_turn), None)
+    cands = set()
+    for row in conv_rows:
+        for path, x in _walk(row):
+            if len(x) <= LONG_MAX or (row is judged and path == "translated_text"):
+                continue
+            cands.add(x)
+    for x in sorted(cands, key=len, reverse=True):
+        if x in state and LEAK_TOKEN not in x:
+            state = state.replace(x, x[:LONG_MAX] + LONG_SUFFIX)
+    return state
 
 
-def cmd_judge_clef(a):
-    from run_clef_judge import Clef
-
-    out = Path(a.run_dir) / "judge_clef" / "judged.jsonl"
-    done = done_ids(out)
-    clef = None
+def cmd_clef_input(a):
+    """Write the Clef inputs (state, capped state, items) for every outstanding judgment."""
+    run = Path(a.run_dir)
+    out = run / "judge_clef" / "clef_input.jsonl"
+    done = done_ids(run / "judge_clef" / "judged.jsonl")
+    rows_by = {}
+    for s in RSYS:
+        path = run / s / "03_verified.jsonl"
+        if path.exists():
+            rs = list(read_jsonl(path))
+            conv = defaultdict(list)
+            for r in rs:
+                conv[r["conversation_id"]].append(r)
+            leaks = {r["translated_text"] for r in rs if LEAK_TOKEN in (r.get("translated_text") or "")}
+            rows_by[s] = (conv, leaks)
     n = 0
-    shard_i, shard_n = (int(x) for x in a.shard.split("/"))
-    for k, j in enumerate(jobs(a.data, Path(a.run_dir))):
-        if k % shard_n != shard_i or j[0] in done:
-            continue
-        state, crits = parity(j[4], len(j[5]))
-        if a.build_only:
-            append(Path(a.run_dir) / "judge_clef" / "clef_input.jsonl", {"key": j[0], "state": state, "crits": crits})
-            continue
-        if clef is None:
-            clef = Clef(a.model, a.max_length)
-        capped = False
-        try:
-            p = clef.p_true(state, crits)
-        except clef.torch.cuda.OutOfMemoryError:
-            p = [math.nan]
-        if all(math.isnan(x) for x in p):
-            clef.torch.cuda.empty_cache()
-            state, _ = parity(capped_prompt(j, a.data), len(j[5]))
-            p, capped = clef.p_true(state, crits), True
-        append(out, {"custom_id": j[0], "kind": j[1], "system": j[2], "uid": j[3],
-                     "met": [bool(x == x and x >= a.threshold) for x in p], "layers": j[5],
-                     "clef_p": [round(x, 5) for x in p], "capped": capped})
-        n += 1
-        if n % 500 == 0:
-            print(f"clef: {n}", flush=True)
-    print(f"clef: wrote {n} judgments -> {out}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", encoding="utf-8") as fh:
+        for cid, kind, system, uid, prompt, layers, _ in jobs(a.data, run):
+            if cid in done:
+                continue
+            state, crits = parity(prompt, len(layers))
+            conv_id, _, t = uid.partition("@t")
+            conv_rows, leaks = rows_by[system][0][conv_id], rows_by[system][1]
+            capped = cap_state(state, kind, conv_rows, int(t) if t else None, leaks)
+            fh.write(json.dumps({"key": cid, "state": state, "crits": crits,
+                                 "state_capped": capped if capped != state else None}, ensure_ascii=False) + "\n")
+            n += 1
+    print(f"wrote {n} Clef inputs -> {out}\nnext (Clef environment): python scripts/reproduce/run_clef_judge.py "
+          f"--states {out} --out {run / 'judge_clef' / 'clef_p.jsonl'}\nthen: run_multiturn.py clef-collect")
+
+
+def cmd_clef_collect(a):
+    """Turn Clef probabilities into judged records (met = P >= threshold; NaN = not met)."""
+    run = Path(a.run_dir)
+    js = {j[0]: j for j in jobs(a.data, run)}
+    out = run / "judge_clef" / "judged.jsonl"
+    done = done_ids(out)
+    n = 0
+    for f in sorted((run / "judge_clef").glob("clef_p.jsonl*")):
+        for r in read_jsonl(f):
+            j = js.get(r["key"])
+            if j is None or r["key"] in done or len(r["p"]) != len(j[5]):
+                continue
+            append(out, {"custom_id": j[0], "kind": j[1], "system": j[2], "uid": j[3],
+                         "met": [bool(x == x and x >= a.threshold) for x in r["p"]], "layers": j[5],
+                         "clef_p": r["p"], "capped": r.get("capped", False)})
+            done.add(r["key"])
+            n += 1
+    print(f"collected {n}; judgments still missing: {len(set(js) - done)}")
 
 
 # ------------------------------------------------------------------------------------------------ score
@@ -560,7 +580,7 @@ def cmd_score(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("run", "judge-gemini", "judge-clef", "score"):
+    for name in ("run", "judge-gemini", "clef-input", "clef-collect", "score"):
         sp = sub.add_parser(name)
         sp.add_argument("--data", required=True, help="release directory")
         sp.add_argument("--run-dir", required=True)
@@ -574,12 +594,8 @@ def main():
             sp.add_argument("--collect", action="store_true")
             sp.add_argument("--wait", action="store_true", help="with --collect: poll until every job finished")
             sp.add_argument("--poll-interval", type=float, default=120)
-        if name == "judge-clef":
-            sp.add_argument("--model", default=CLEF_MODEL)
+        if name == "clef-collect":
             sp.add_argument("--threshold", type=float, default=CLEF_THRESHOLD)
-            sp.add_argument("--max-length", type=int, default=16384)
-            sp.add_argument("--shard", default="0/1")
-            sp.add_argument("--build-only", action="store_true", help="write the Clef inputs only")
         if name == "score":
             sp.add_argument("--judge", choices=["gemini", "clef"], required=True)
             sp.add_argument("--single-turn-scores", required=True,
@@ -587,7 +603,8 @@ def main():
             sp.add_argument("--judged", default=None, help="default <run>/judge_<judge>/judged.jsonl")
             sp.add_argument("--out", default=None)
     a = ap.parse_args()
-    {"run": cmd_run, "judge-gemini": cmd_judge_gemini, "judge-clef": cmd_judge_clef, "score": cmd_score}[a.cmd](a)
+    {"run": cmd_run, "judge-gemini": cmd_judge_gemini, "clef-input": cmd_clef_input, "clef-collect": cmd_clef_collect,
+     "score": cmd_score}[a.cmd](a)
 
 
 if __name__ == "__main__":

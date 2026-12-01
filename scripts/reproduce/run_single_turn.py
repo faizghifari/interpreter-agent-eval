@@ -134,6 +134,8 @@ def main():
     ap.add_argument("--gemini-keys", default="GEMINI_API_KEY",
                     help="comma list of env vars with Gemini keys; batch jobs are spread over them round-robin")
     ap.add_argument("--clef-shard", default="0/1")
+    ap.add_argument("--clef-python", default=sys.executable,
+                    help="Python of the Clef environment (torch, bitsandbytes, transformers>=5.19); see README")
     ap.add_argument("--dry-run", action="store_true", help="print the commands only")
     a = ap.parse_args()
     systems = a.systems.split(",")
@@ -159,7 +161,7 @@ def main():
         if "judge" in stages:
             judge(system, run, run_cmd, key)
     if "clef" in stages:
-        run_cmd(PY + [HERE / "run_clef_judge.py", "--input", run / "verify", "--out", run / "judge_clef",
+        run_cmd([a.clef_python, HERE / "run_clef_judge.py", "--input", run / "verify", "--out", run / "judge_clef",
                       "--systems", ",".join(systems), "--shard", a.clef_shard], run / "logs" / "clef.log")
     if "score" in stages:
         for judge_name in ("gemini", "clef"):
