@@ -134,7 +134,9 @@ is about $930 for that judge alone. Clef 27B runs locally. Translation and MT-me
 ## Not covered by these scripts
 
 - Function-level results and the checklist-function construction.
-- Dynamic multi-turn mode (live simulated users).
+- Dynamic multi-turn mode: conversations generated live by two simulated users through the interpreter. The
+  pipeline supports it (`scripts/run_multiturn_pipeline.py converse`, then the same verify and judge stages), so
+  it can be run on new scenarios; the paper's dynamic-mode numbers are not reproduced.
 - Human calibration: the annotations are not released.
 - Dataset construction from the raw OpenSubtitles corpus: `scripts/opensubs_pipeline.py` and
   `scripts/augment_opensubs_maps.py` hold the selection and checklist-generation code; the raw subtitle windows
