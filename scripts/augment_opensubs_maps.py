@@ -15,8 +15,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from _content_safety import classify_value
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "research" / "consistency"))
-from consolidate_consistency_runs import consolidate_group, DEDUP_THRESHOLD  # noqa: E402
+from consolidate_consistency_runs import consolidate_group, DEDUP_THRESHOLD  # noqa: E402  (scripts/)
 
 
 LANGS: Dict[str, Dict[str, str]] = {

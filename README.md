@@ -31,7 +31,7 @@ uv run python scripts/run_eval.py
 ### 1. Configure Environment
 ```bash
 cp .env.example .env
-# Add your API keys (OPENAI_API_KEY, GEMINI_API_KEY, FRIENDLI_TOKEN, etc.)
+# Add your API keys (GEMINI_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY) and the LM Studio settings
 ```
 
 ### 2. Run Automated Evaluation
@@ -106,35 +106,23 @@ print(f"Completion Rate: {evaluation.get_completion_rate()}")
 ## Project Structure
 
 ```
-├── data/           # Evaluation datasets (CSV/JSONL)
-├── scripts/        # Execution scripts for simulation and analysis (git-tracked)
-├── src/            # Core framework source code
-│   ├── models/     # Pydantic models for structured output
-│   ├── providers/  # LLM provider implementations
-│   └── utils/      # Language detection and data handling
-├── tests/          # Unit tests
-├── docs/           # Design & methodology docs (see docs/README.md) — annotation plan,
-│                   # MT-metric comparison study, model-selection rationale
-├── research/       # Analysis/research scripts (gitignored, manually synced — see research/README.md)
-├── outputs/        # Run outputs; outputs/analysis/<topic>/ holds the curated,
-│                   # paper-ready reports + figures (gitignored — see outputs/analysis/README.md)
-└── pyproject.toml  # Dependencies & metadata
+├── src/interpreter_agent_eval/   # the framework: users, interpreter, judge, providers, staged pipeline
+├── scripts/                      # pipeline entry points (run_pipeline.py, run_multiturn_pipeline.py),
+│                                 # data construction (opensubs_pipeline.py, augment_opensubs_maps.py)
+│   └── reproduce/                # reruns the paper's experiments from the released data
+├── annotation/                   # human annotation guideline
+├── tests/                        # unit tests
+└── pyproject.toml
 ```
 
-## Research Artifacts
+## Data and Reproduction
 
-This repo backs the evaluation-methodology paper
-[*Evaluating Communicative Success in Machine-Translated Conversation*](https://arxiv.org/abs/2609.19885)
-(communicative-goal checklist evaluation for interpreter-mediated MT). Beyond the library above:
-
-- **[`docs/`](docs/)** — design docs for the human annotation round, the MT-metric comparison
-  study (proving the checklist framework measures what BLEU/COMET/GEMBA miss), and the
-  10-model interpreter roster. Start at [`docs/README.md`](docs/README.md).
-- **[`outputs/analysis/`](outputs/analysis/)** — curated, by-topic analysis reports and figures
-  (core eval, judge reliability/comparison/validation, MT-metric comparison, Evalet function
-  clustering, prompt ablation). See [`outputs/analysis/README.md`](outputs/analysis/README.md).
-- **`research/`** — the analysis scripts that produce the above (gitignored; synced manually
-  like `data/` and `outputs/`, not via git).
+The paper's evaluation data is released separately: 6,000 single-turn scenarios over 12 directions
+(Arabic, Bengali, Indonesian, Korean) and 600 real six-turn dialogues, each with its communicative-goal
+checklist, built from OpenSubtitles (OPUS). The release contains inputs only; every result in the paper is
+produced again by the scripts in [`scripts/reproduce/`](scripts/reproduce/). See
+[`scripts/reproduce/README.md`](scripts/reproduce/README.md) for setup, one command per paper result, and how
+each script was checked against the paper's numbers.
 
 ## Citation
 
