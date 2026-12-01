@@ -7,6 +7,7 @@ in the materialized output. Each function is pure w.r.t. its declared inputs,
 which is what lets the stages be reordered, parallelized, or batched.
 """
 
+import json
 import time
 from typing import Any, Callable, Dict, Optional, Tuple
 
@@ -16,6 +17,8 @@ from interpreter_agent_eval.models import JudgeEvaluation, LanguageCheckResult
 from interpreter_agent_eval.prompts.templates import (
     JUDGE_EVALUATION_PROMPT,
     DIRECT_TRANSLATION_BRIEF,
+    NEUTRAL_TRANSLATION_BRIEF,
+    NEUTRAL_TRANSLATION_BRIEF_WITH_CONTEXT,
     DIRECT_TRANSLATION_BRIEF_WITH_CONTEXT,
     SPECIFICATION_AWARE_TRANSLATION_BRIEF,
 )
@@ -30,6 +33,10 @@ from .io import record_id
 # own DEFAULT_TRANSLATION_BRIEF, built from source/target language + context).
 _ABLATION_BRIEFS = {
     "direct_no_context": DIRECT_TRANSLATION_BRIEF,
+    # rebuttal 2026-11: DIRECT_TRANSLATION_BRIEF without the literal-translation sentence
+    "neutral": NEUTRAL_TRANSLATION_BRIEF,
+    # poster 2026-11-29: neutral brief + conversation context
+    "neutral_context": NEUTRAL_TRANSLATION_BRIEF_WITH_CONTEXT,
     "direct_context": DIRECT_TRANSLATION_BRIEF_WITH_CONTEXT,
     "spec_aware": SPECIFICATION_AWARE_TRANSLATION_BRIEF,
 }
@@ -393,7 +400,15 @@ def _clean_json_text(resp: str) -> str:
 
 
 def _parse_judge_text(text: str) -> JudgeEvaluation:
-    return JudgeEvaluation.model_validate_json(_clean_json_text(text))
+    cleaned = _clean_json_text(text)
+    # poster 2026-11-29: Gemini sometimes returns the bare `results` array without the
+    # {"results": ...} wrapper (29% of one batch); wrap it instead of failing the record.
+    if cleaned.lstrip().startswith("["):
+        try:
+            return JudgeEvaluation.model_validate({"results": json.loads(cleaned)})
+        except Exception:  # noqa: BLE001 — fall through to the normal error
+            pass
+    return JudgeEvaluation.model_validate_json(cleaned)
 
 
 def parse_judge_evaluation(judge_provider: Any, prompt: str) -> JudgeEvaluation:

@@ -122,9 +122,9 @@ def main():
     sp.add_argument(
         "--condition",
         default="cultural_context",
-        choices=["cultural_context", "direct_no_context", "direct_context", "spec_aware"],
+        choices=["cultural_context", "direct_no_context", "direct_context", "spec_aware", "neutral", "neutral_context"],
         help="Translation-brief ablation: cultural_context (default, production brief), "
-        "direct_no_context, direct_context, or spec_aware",
+        "direct_no_context, direct_context, spec_aware, neutral, or neutral_context",
     )
     _add_batch_args(sp)
 
