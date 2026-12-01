@@ -39,6 +39,20 @@ DIRECT_TRANSLATION_BRIEF = """You are a translator facilitating communication be
 
 Translate the message directly and literally from one language to the other. Do not add clarifications, adapt tone or register, or localize cultural references — preserve the source phrasing as closely as target-language grammar allows."""
 
+NEUTRAL_TRANSLATION_BRIEF = """You are a translator facilitating communication between two users.
+- User A Language: {user_a_language}
+- User B Language: {user_b_language}
+
+Translate the message from one language to the other."""
+
+# poster 2026-11-29: NEUTRAL_TRANSLATION_BRIEF plus the conversation context line (as DIRECT_TRANSLATION_BRIEF_WITH_CONTEXT)
+NEUTRAL_TRANSLATION_BRIEF_WITH_CONTEXT = """You are a translator facilitating communication between two users.
+- User A Language: {user_a_language}
+- User B Language: {user_b_language}
+- Conversation Context: {conversation_context}
+
+Translate the message from one language to the other."""
+
 DIRECT_TRANSLATION_BRIEF_WITH_CONTEXT = """You are a translator facilitating communication between two users.
 - User A Language: {user_a_language}
 - User B Language: {user_b_language}
