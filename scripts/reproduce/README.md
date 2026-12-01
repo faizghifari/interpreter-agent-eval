@@ -96,8 +96,7 @@ and 2 (by up to about 1.5 points), not the test summaries or Test 4.
   The LID-gated score sets an output to 0 when its language check failed.
 - **Multi-turn score**: the share of L1-L3 items met per turn (and per conversation); a turn the system did not
   translate scores 0.
-- **Prompt ablation score**: the share of all checklist items met, mandatory-constraint items included, without
-  the dedup step (this is the ablation's own definition in the paper).
+- **Prompt ablation score**: the single-turn score above (deduplicated L1-L3 items), without the LID gate.
 - **Bootstraps**: seeds and resample counts are the paper's (single turn 10,000 within direction; multi-turn
   2,000 over conversations within pair; ablation 10,000 and 2,000; MT metrics 1,000 pooled and 400 per system).
 
@@ -110,7 +109,7 @@ Each scorer was run on the paper's stored translations and verdicts and compared
 | `score_single_turn.py` | all single-turn tables, both judges | Clef: every number identical. Gemini: identical except one never-judged Qwen3.5 Flash record, now counted as a language-check flag (flag rate 2.483% -> 2.500%; no pass rate changes) |
 | `run_clef_judge.py` | Clef input text vs the paper's run (8,196 records); the capped retry inputs (27 single-turn, 5 scripted multi-turn) | prompt state identical for all, capped states identical; 74 records differ in criterion wording because the paper's run used the Gemini judge's echoed copies, while the script reads the scenario's checklist |
 | `run_multiturn.py` | 21,000 judge prompts; all multi-turn numbers, both judges | prompts identical; every number identical |
-| `run_prompt_ablation.py` | six-brief table, four-brief comparison, dedicated-MT row | identical |
+| `run_prompt_ablation.py` | six-brief table, four-brief comparison, dedicated-MT row | same outputs and pairs as the paper's run; per-output scores equal the main results' canonical rate for every cultural-brief and dedicated-MT output |
 | `run_mt_metrics.py` | prompts, GEMBA and MQM-APE scoring, CometKiwi on a sample, the correlation tables | identical; with rows sorted (the paper's run used an arbitrary row order) bootstrap CI endpoints move by at most 0.006 |
 | `run_judge_agreement.py` | cross-judge agreement, per-layer pass rates, family preference | identical |
 | `run_selfpref.py` | the generator test under Clef; generator prompt rendering | identical |
