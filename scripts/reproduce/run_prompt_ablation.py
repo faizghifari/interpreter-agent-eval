@@ -1,12 +1,12 @@
-"""Prompt ablation: seven LLM interpreters under alternative interpreter briefs, on the difficult subset.
+"""Prompt ablation: seven LLM interpreters under six interpreter briefs, on the difficult subset.
 
-Briefs (prompts/templates.py)
+Briefs (prompts/templates.py), all six reported in the paper
   cultural_context   the paper's main brief (taken from the main single-turn run, not re-run here)
   direct_no_context  "translate directly and literally", no scenario context
   direct_context     the same with the conversation context
+  neutral            the direct brief without the literal-translation sentence, no scenario context
+  neutral_context    neutral plus the conversation context
   spec_aware         an 8-field translation specification (Kayano & Sugawara, 2025)
-  neutral            the direct brief without the literal-translation sentence (paper appendix)
-  neutral_context    neutral plus the conversation context (optional; not in the paper)
 Subset: subsets/prompt_ablation_difficult.json (1,116 scenarios). Judge: Clef 27B (the paper's), met = P >= 0.5.
 
 Commands
@@ -20,10 +20,13 @@ Commands
 Scoring (as in the paper's ablation, which differs from the main results)
   * An output's score is the share of ALL its checklist items met, mandatory-constraint items included and
     without the LaBSE dedup (the main results use deduplicated L1-L3 items only).
-  * Four-brief comparison: per system, only scenarios scored under all four main briefs are kept (paired);
-    per-system and pooled deltas vs the cultural brief with a 95% bootstrap CI (10,000 resamples, seed 0).
-  * Neutral briefs: compared with each of the four briefs over the (system, scenario) pairs present in both; an
-    untranslated neutral output scores 0; 95% CI from 2,000 bootstrap resamples of scenarios.
+  * Six-brief table (the paper's ablation table): over the (system, scenario) pairs scored under all six briefs,
+    pooled, per target language and per system; paired differences for the comparisons the paper cites, with a
+    95% CI from 2,000 bootstrap resamples of scenarios (one random stream, seed 0). An untranslated output of a
+    neutral brief scores 0.
+  * Four-brief comparison (direct, direct + context, spec-aware, cultural; the earlier analysis): per system,
+    only scenarios scored under all four are kept; deltas vs the cultural brief with a 95% bootstrap CI
+    (10,000 resamples, seed 0). Each neutral brief is also compared with each of these four separately.
   * Dedicated MT (Google Translate, NLLB, SeamlessM4T) on the same scenarios: their main-run outputs (they take
     no brief), pooled and by target language.
 
@@ -50,6 +53,10 @@ SUBSET = "prompt_ablation_difficult"
 MAIN_CONDS = ["direct_no_context", "direct_context", "spec_aware", "cultural_context"]
 NEW_CONDS = ["direct_no_context", "direct_context", "spec_aware"]
 EXTRA_CONDS = ["neutral", "neutral_context"]
+SIX = ["direct_no_context", "direct_context", "neutral", "neutral_context", "spec_aware", "cultural_context"]
+SIX_COMPARE = [("neutral", "direct_no_context"), ("neutral", "direct_context"), ("neutral_context", "neutral"),
+               ("neutral_context", "direct_context"), ("spec_aware", "neutral_context"),
+               ("cultural_context", "neutral_context"), ("spec_aware", "neutral"), ("cultural_context", "neutral")]
 MT_SYSTEMS = ["google-web", "nllb-200-3.3B", "seamless-m4t-v2-large"]
 ABLATION_SYSTEMS = sorted(LLM_INTERPRETERS)  # the analysis iterates systems alphabetically
 
@@ -218,6 +225,57 @@ def extra_brief(name: str, run_dir: Path, rows: pd.DataFrame, ids: set, out: Pat
     return res
 
 
+def neutral_scores(name, run_dir: Path, ids: set):
+    """(system, record) -> score for a neutral brief; an output without a judged record scores 0."""
+    out = {}
+    for m in ABLATION_SYSTEMS:
+        recs = judged(run_dir / name / "judge_clef", m, ids)
+        units = run_dir / name / "00_units.jsonl"
+        for rid in ([u["record_id"] for u in read_jsonl(units)] if units.exists() else sorted(ids)):
+            out[(m, rid)] = success_rate(recs[rid]) if rid in recs else 0.0
+    return out
+
+
+def six_brief(run_dir: Path, rows: pd.DataFrame, ids: set, langs: dict, out: Path):
+    """The paper's six-brief table and paired comparisons (research/rebuttal/neutral_context_analyze.py)."""
+    S = {(r.model, r.condition, r.record_id): r.success_rate for r in rows.itertuples() if r.condition in MAIN_CONDS}
+    for name in EXTRA_CONDS:
+        for (m, rid), v in neutral_scores(name, run_dir, ids).items():
+            S[(m, name, rid)] = v
+    tl = {rid: langs[rid][1] for rid in ids}
+    models = sorted({m for m, c, _ in S if c == "neutral"})
+    keys = sorted(k for k in {(m, rid) for m, c, rid in S if c == "neutral_context"}
+                  if all((k[0], c, k[1]) in S for c in SIX))
+    mean = lambda xs: 100 * sum(xs) / len(xs)  # noqa: E731
+    res = {"n_paired_all_six": len(keys), "n_scenarios": len({r for _, r in keys}), "pooled": {},
+           "per_target_lang": {}, "per_model": {}, "compare": {}}
+    for c in SIX:
+        res["pooled"][c] = mean([S[(m, c, r)] for m, r in keys])
+        res["per_target_lang"][c] = {t: mean([S[(m, c, r)] for m, r in keys if tl[r] == t])
+                                     for t in sorted({tl[r] for _, r in keys})}
+        res["per_model"][c] = {mm: mean([S[(m, c, r)] for m, r in keys if m == mm]) for mm in models}
+    rng = random.Random(0)
+    for x, y in SIX_COMPARE:
+        by_rid = defaultdict(list)
+        per_m = defaultdict(lambda: [[], []])
+        for m, r in keys:
+            by_rid[r].append(S[(m, x, r)] - S[(m, y, r)])
+            per_m[m][0].append(S[(m, x, r)])
+            per_m[m][1].append(S[(m, y, r)])
+        rids = sorted(by_rid)
+
+        def md(rs):
+            return mean([v for r in rs for v in by_rid[r]])
+
+        boots = sorted(md([rng.choice(rids) for _ in rids]) for _ in range(2000))
+        res["compare"][f"{x}-{y}"] = {
+            "n_pairs": sum(len(v) for v in by_rid.values()), "diff": md(rids), "ci95": [boots[49], boots[1949]],
+            "n_models_a_higher": sum(mean(v[0]) > mean(v[1]) for v in per_m.values()), "n_models": len(per_m),
+            "per_model": {m: [mean(v[0]), mean(v[1])] for m, v in per_m.items()}}
+    write_json(out / "six_briefs.json", res)
+    return res
+
+
 def cmd_score(a):
     data, run_dir, baseline, out = a.data, Path(a.run_dir), Path(a.baseline), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -236,6 +294,10 @@ def cmd_score(a):
             d = r["by_condition"]
             print(f"{name}: " + "; ".join(f"vs {c} {v['diff']:+.1f} [{v['ci95'][0]:+.1f}, {v['ci95'][1]:+.1f}]"
                                          for c, v in d.items()))
+    if all((run_dir / name / "judge_clef").exists() for name in EXTRA_CONDS):
+        six = six_brief(run_dir, rows, ids, langs, out)
+        print(f"six briefs ({six['n_paired_all_six']} paired outputs): "
+              + ", ".join(f"{c} {v:.1f}" for c, v in six["pooled"].items()))
     print("pooled:", {c: round(100 * v["mean"], 1) for c, v in summary["pooled"].items()},
           "paired per system:", summary["n_paired_per_model"])
     print(pd.read_csv(out / "mt_systems.csv").to_string(index=False))
@@ -247,7 +309,7 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--data", required=True)
     r.add_argument("--run-dir", required=True)
-    r.add_argument("--conditions", default=",".join(NEW_CONDS + ["neutral"]))
+    r.add_argument("--conditions", default=",".join(NEW_CONDS + EXTRA_CONDS))
     r.add_argument("--stages", default="translate,respond,verify,clef")
     r.add_argument("--gemini-keys", default="GEMINI_API_KEY")
     r.add_argument("--dry-run", action="store_true")
