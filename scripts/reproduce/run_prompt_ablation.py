@@ -17,9 +17,10 @@ Commands
                --baseline runs/single_turn/judge_clef --out runs/ablation/scores
          --baseline is the main run's Clef-judged directory (cultural_context brief, and the dedicated MT systems).
 
-Scoring (as in the paper's ablation, which differs from the main results)
-  * An output's score is the share of ALL its checklist items met, mandatory-constraint items included and
-    without the LaBSE dedup (the main results use deduplicated L1-L3 items only).
+Scoring
+  * An output's score is its canonical rate, as in the main results (score_single_turn.py): the share of the
+    scenario's L1-L3 items met, after the same LaBSE dedup (cosine >= 0.80); mandatory-constraint items do not
+    count. No language-check gate is applied.
   * Six-brief table (the paper's ablation table): over the (system, scenario) pairs scored under all six briefs,
     pooled, per target language and per system; paired differences for the comparisons the paper cites, with a
     95% CI from 2,000 bootstrap resamples of scenarios (one random stream, seed 0). An untranslated output of a
@@ -47,7 +48,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import LANGS, LLM_INTERPRETERS, load_subset, read_jsonl, write_json  # noqa: E402
+from common import DEDUP_THRESHOLD, LANGS, LLM_INTERPRETERS, load_subset, read_jsonl, write_json  # noqa: E402
 
 SUBSET = "prompt_ablation_difficult"
 MAIN_CONDS = ["direct_no_context", "direct_context", "spec_aware", "cultural_context"]
@@ -76,9 +77,29 @@ def cmd_run(a):
 
 
 # --------------------------------------------------------------------------------------------- score
+_SCENARIOS: dict = {}
+_MASKS: dict = {}
+
+
+def init_scoring(data, ids: set):
+    """Load the subset's L1-L3 items and their LaBSE keep-masks (the main results' item set)."""
+    import score_single_turn as sst
+    _SCENARIOS.clear()
+    _SCENARIOS.update({rid: sc for rid, sc in sst.load_scenarios(data).items() if rid in ids})
+    _MASKS.clear()
+    _MASKS.update(sst.dedup_masks(_SCENARIOS, DEDUP_THRESHOLD))
+
+
 def success_rate(rec) -> float:
+    """Canonical rate: share of the scenario's deduplicated L1-L3 items met (score_single_turn.py)."""
+    import score_single_turn as sst
+    rid = str(rec["record_id"])
     res = [c for c in ((rec.get("evaluation") or {}).get("results") or []) if c]
-    return sum(bool(c.get("met")) for c in res) / len(res) if res else 0.0
+    matched, _, _ = sst.match_canonical(res, _SCENARIOS[rid]["flat"])
+    mask = _MASKS.get(rid)
+    if mask is not None and len(mask) == len(matched):
+        matched = [x for x, keep in zip(matched, mask) if keep]
+    return sum(met for _, _, met in matched) / len(matched) if matched else 0.0
 
 
 def lang_ok(rec):
@@ -280,6 +301,7 @@ def cmd_score(a):
     data, run_dir, baseline, out = a.data, Path(a.run_dir), Path(a.baseline), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     ids = set(load_subset(data, SUBSET))
+    init_scoring(data, ids)
     langs = {}
     for f in sorted((Path(data) / "single_turn").glob("*.jsonl")):
         for r in read_jsonl(f):
