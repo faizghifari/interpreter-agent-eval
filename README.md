@@ -1,10 +1,13 @@
 # Interpreter Agent Evaluation Framework
 
 [![arXiv](https://img.shields.io/badge/arXiv-2609.19885-b31b1b.svg)](https://arxiv.org/abs/2609.19885)
+[![Dataset](https://img.shields.io/badge/Dataset-conversation--mt--eval--checklist-yellow?logo=huggingface)](https://huggingface.co/datasets/haznitrama/conversation-mt-eval-checklist)
 
 A comprehensive framework for evaluating LLM-powered interpreter agents that facilitate communication between users speaking different languages.
 
 This repository accompanies the paper [*Evaluating Communicative Success in Machine-Translated Conversation*](https://arxiv.org/abs/2609.19885), accepted at the RTCA workshop at NeurIPS 2026.
+
+**Paper:** [arXiv](https://arxiv.org/abs/2609.19885) · **Data:** [Hugging Face](https://huggingface.co/datasets/haznitrama/conversation-mt-eval-checklist) · **Code:** this repository ([reproduction scripts](scripts/reproduce/))
 
 ## Features
 
