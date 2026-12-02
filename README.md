@@ -1,7 +1,7 @@
 # Interpreter Agent Evaluation Framework
 
 [![arXiv](https://img.shields.io/badge/arXiv-2609.19885-b31b1b.svg)](https://arxiv.org/abs/2609.19885)
-[![Dataset](https://img.shields.io/badge/🤗%20Dataset-conversation--mt--eval--checklist-yellow)](https://huggingface.co/datasets/haznitrama/conversation-mt-eval-checklist)
+[![Dataset](https://img.shields.io/badge/Dataset-conversation--mt--eval--checklist-yellow?logo=huggingface)](https://huggingface.co/datasets/haznitrama/conversation-mt-eval-checklist)
 
 A comprehensive framework for evaluating LLM-powered interpreter agents that facilitate communication between users speaking different languages.
 
