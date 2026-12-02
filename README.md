@@ -117,7 +117,7 @@ print(f"Completion Rate: {evaluation.get_completion_rate()}")
 
 ## Data and Reproduction
 
-The paper's evaluation data is released separately: 6,000 single-turn scenarios over 12 directions
+The paper's evaluation data is on Hugging Face, [`haznitrama/conversation-mt-eval-checklist`](https://huggingface.co/datasets/haznitrama/conversation-mt-eval-checklist): 6,000 single-turn scenarios over 12 directions
 (Arabic, Bengali, Indonesian, Korean) and 600 real six-turn dialogues, each with its communicative-goal
 checklist, built from OpenSubtitles (OPUS). The release contains inputs only; every result in the paper is
 produced again by the scripts in [`scripts/reproduce/`](scripts/reproduce/). See
