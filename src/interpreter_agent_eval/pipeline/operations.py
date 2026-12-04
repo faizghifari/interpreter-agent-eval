@@ -21,6 +21,7 @@ from interpreter_agent_eval.prompts.templates import (
     NEUTRAL_TRANSLATION_BRIEF_WITH_CONTEXT,
     DIRECT_TRANSLATION_BRIEF_WITH_CONTEXT,
     SPECIFICATION_AWARE_TRANSLATION_BRIEF,
+    SPECIFICATION_AWARE_PADDED_TRANSLATION_BRIEF,
 )
 from interpreter_agent_eval.utils.language_verification import (
     verify_language_with_glotlid,
@@ -39,6 +40,8 @@ _ABLATION_BRIEFS = {
     "neutral_context": NEUTRAL_TRANSLATION_BRIEF_WITH_CONTEXT,
     "direct_context": DIRECT_TRANSLATION_BRIEF_WITH_CONTEXT,
     "spec_aware": SPECIFICATION_AWARE_TRANSLATION_BRIEF,
+    # 2026-12-03: length-matched control, spec-aware padded to the cultural brief length
+    "spec_aware_padded": SPECIFICATION_AWARE_PADDED_TRANSLATION_BRIEF,
 }
 
 
