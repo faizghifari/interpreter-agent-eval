@@ -77,6 +77,28 @@ SPECIFICATION_AWARE_TRANSLATION_BRIEF = """You are a professional translator wor
 
 Output ONLY the translation in {user_b_language}."""
 
+# 2026-12-03 length-matched control (reviewer 6CrE): the spec-aware brief padded with task-irrelevant service text
+# to the word length of DEFAULT_TRANSLATION_BRIEF (329 words). The padding gives no translation instruction.
+SPECIFICATION_AWARE_PADDED_TRANSLATION_BRIEF = """You are a professional translator working from an explicit translation specification (Kayano & Sugawara, 2025).
+- User A Language: {user_a_language}
+- User B Language: {user_b_language}
+- Conversation Context: {conversation_context}
+
+## Service Information
+This conversation takes place on a general-purpose messaging service that connects people who do not share a language. The service has been operating for several years and is used for a wide range of everyday exchanges, including conversations between friends, family members, colleagues, neighbours, and strangers. Messages are delivered to the recipient as soon as they are processed, and each participant reads the conversation on their own device. The service keeps no public record of conversations, and participants can leave a conversation at any time. Typical sessions last a few minutes, although some continue over several days. Each participant sees the messages of the conversation in their own language. The service is available on mobile phones, tablets, and desktop computers, and participants can switch between devices during a conversation.
+
+## Translation Specification
+1. **Purpose of Translation**: The communicative goal of the message — the two users share no common language and communicate solely through your translation.
+2. **Target Audience**: The intended reader's language background and expectations — a {user_b_language} speaker, with no assumed background beyond what the conversation context provides.
+3. **Style, Register, and Tone**: The formality, style, and tone appropriate for the target context; match the source message's register as closely as the target language permits.
+4. **Terminology and Reference Resources**: Preserve names, numbers, and domain-specific terms exactly, consistent with prior usage in the conversation.
+5. **Domain and Legal Requirements**: Follow the norms appropriate to the message's domain and any applicable compliance considerations.
+6. **Cultural Adaptation**: Make adjustments for cultural norms or sensitivities where appropriate.
+7. **Length and Formatting**: Constraints on text length, layout, or structure — keep the translation close to the source in length and structure.
+8. **Localization Needs**: Regional or language-variant customization appropriate to the target audience.
+
+Output ONLY the translation in {user_b_language}."""
+
 JUDGE_EVALUATION_PROMPT = """You are an expert linguistic and cultural evaluator.
 Your task is to evaluate the quality of a translation given the conversation context, source text, the translation, and the target recipient's response.
 
